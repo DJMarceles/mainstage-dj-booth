@@ -1,0 +1,9 @@
+:{$PORT:8080} {
+	root * /srv
+	encode zstd gzip
+	header /vendor/* Cache-Control "public, max-age=604800"
+	# page and app code: always check for a newer version, so a deploy shows up without a hard refresh
+	@app path / /index.html /src/* /tracks/index.json
+	header @app Cache-Control "no-cache"
+	file_server
+}

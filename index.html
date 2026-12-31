@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MainStage DJ Booth 3D</title>
+<meta name="description" content="Een werkende 3D mainstage DJ-booth in de browser: vier decks, een vierkanaals clubmixer met Beat FX en Sound Color FX en een remix station. Alle audio wordt live berekend in een AudioWorklet.">
+<link rel="icon" type="image/png" href="./assets/favicon.png">
+<link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+<meta name="theme-color" content="#0b1020">
+<meta property="og:title" content="MainStage DJ Booth 3D">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+<style>
+  :root { color-scheme: dark; --bg: #05060a; --panel: rgba(12, 14, 20, 0.86); --line: #262a36; --text: #e6e8ee; --dim: #8b90a0; --acc: #4da3ff; --warn: #ff8a1e; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.45 "Helvetica Neue", Arial, sans-serif; overflow: hidden; overscroll-behavior: none; }
+  canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  button, select, input { font: inherit; color: inherit; }
+  .bar { position: fixed; left: 0; right: 0; top: 0; display: flex; gap: 6px; align-items: center; padding: 8px 10px; background: linear-gradient(#05060acc, #05060a00); flex-wrap: wrap; z-index: 5; pointer-events: none; }
+  .bar > * { pointer-events: auto; }
+  .brand { font-weight: 800; letter-spacing: 0.08em; margin-right: 8px; font-size: 13px; }
+  .brand span { color: var(--acc); }
+  .chip { background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; cursor: pointer; white-space: nowrap; }
+  .chip:hover { border-color: var(--acc); }
+  .chip.on { background: var(--acc); color: #000; border-color: var(--acc); font-weight: 700; }
+  .grow { flex: 1; }
+  .brk { flex-basis: 100%; height: 0; } .lab { font-weight: 800; letter-spacing: 0.08em; font-size: 12px; color: var(--warn); margin: 0 4px; }
+  [hidden] { display: none !important; }
+  select.chip { appearance: none; padding-right: 22px; }
+  #tip { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; font-weight: 600; letter-spacing: 0.03em; opacity: 0; transition: opacity 0.15s; pointer-events: none; z-index: 5; max-width: 92vw; text-align: center; }
+  #djHint { border-color: var(--warn); color: var(--warn); }
+  .side { position: fixed; top: 52px; right: 10px; bottom: 56px; width: min(380px, calc(100vw - 20px)); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow: auto; z-index: 6; display: none; backdrop-filter: blur(8px); }
+  .side.open { display: block; }
+  .side { top: var(--panel-top, 56px); bottom: max(12px, env(safe-area-inset-bottom)); }
+  .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; position: sticky; top: -14px; background: #10131c; z-index: 1; padding: 6px 0; }
+  .side-head h2 { margin: 0; }
+  .close-panel { background: #202633; }
+  .views, .settings { display: contents; }
+  #bSettings { display: none; }
+  button:focus-visible, select:focus-visible, input:focus-visible, #gl:focus-visible { outline: 2px solid #9bcdff; outline-offset: 2px; }
+  .transport { position: fixed; z-index: 4; bottom: max(10px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 7px 12px; max-width: calc(100% - 16px); background: #0d111bec; border: 1px solid #3b4658; border-radius: 10px; }
+  .now { min-width: 0; }
+  .now strong, .now small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .now strong { color: #a9cfff; font-size: 12px; }
+  .now small { max-width: 240px; }
+  #transportPlay { background: #9bceff; color: #06111c; font-weight: bold; min-width: 76px; }
+  #transportPlay:disabled { opacity: .6; }
+  .level { display: grid; min-width: 90px; font-size: 11px; }
+  .level input { margin: 0; width: 100px; accent-color: #81c0ff; }
+  #tip, #loadStatus { bottom: var(--transport-height, 78px); }
+  #boothUI:has(#loadStatus:not(:empty)) #tip { visibility: hidden; }
+  #loadStatus { position: fixed; z-index: 8; left: 50%; transform: translateX(-50%); width: max-content; max-width: 90vw; overflow-wrap: anywhere; padding: 8px 12px; border: 1px solid #45627f; border-radius: 8px; background: #101726; pointer-events: none; }
+  #loadStatus:empty { display: none; }
+  .trk { grid-template-columns: minmax(0, 1fr) auto; }
+  .trk b, .trk small { overflow-wrap: anywhere; }
+  .trk .ld { max-width: 158px; flex-wrap: wrap; justify-content: flex-end; }
+  button.drop { width: 100%; color: var(--text); background: transparent; }
+  #start { overflow: auto; }
+  #start .card { margin: auto; }
+  @media (max-height: 550px) { #start img.hero { width: auto; max-height: 25vh; } }
+  canvas#gl { height: calc(100% - var(--transport-height, 0px)); }
+  @media (min-width: 851px) and (min-height: 501px) {
+    .bar { display: grid; grid-template-columns: auto 1fr auto auto auto; background: linear-gradient(#080b12f5, #080b12cb); }
+    .bar .grow { display: none; }
+    .views { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; min-width: 0; }
+    .settings { display: flex; gap: 6px; grid-row: 2; grid-column: 1 / -1; flex-wrap: wrap; }
+    #bVR { grid-column: 3; grid-row: 1; }
+    #bLib { grid-column: 4; grid-row: 1; }
+    #bHelp { grid-column: 5; grid-row: 1; }
+  }
+  @media (max-width: 850px), (max-height: 500px) {
+    .bar { background: #0b0e16ed; gap: 4px; padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left)); }
+    .bar .brand, .bar .grow, .views .brk { display: none; }
+    .views { display: flex; flex: 0 0 100%; gap: 4px; align-items: center; overflow-x: auto; padding: 2px; scrollbar-width: thin; }
+    .views > * { flex-shrink: 0; }
+    .settings { display: none; }
+    .settings.open { display: flex; order: 1; flex-wrap: wrap; gap: 4px; width: 100%; overflow: auto; max-height: 30dvh; }
+    .settings select { min-width: 0; max-width: 100%; }
+    #bSettings { display: inline-block; }
+    .bar .chip { font-size: 12px; min-height: 36px; }
+    .side .chip, .side .up { min-height: 40px; }
+    .side .ld button { width: 36px; height: 36px; }
+    .side { right: max(6px, env(safe-area-inset-right)); width: min(380px, calc(100vw - 12px)); }
+    .transport { gap: 8px; padding: 6px 8px; width: max-content; }
+    .level input { width: 88px; }
+    #transportPlay { min-height: 40px; }
+  }
+  .side h2 { margin: 0 0 4px; font-size: 15px; letter-spacing: 0.06em; }
+  .side p { margin: 4px 0 10px; color: var(--dim); }
+  .trk { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .trk b { font-weight: 700; } .trk small { color: var(--dim); }
+  .trk .ld { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 4px; align-items: center; }
+  .ld button { width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--line); background: #151821; cursor: pointer; font-weight: 700; }
+  .ld button:hover { background: var(--acc); color: #000; }
+  .upl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 8px 0 4px; } .upl span { color: var(--dim); margin-right: 2px; }
+  .up { border: 1px solid var(--acc); background: #10203a; border-radius: 7px; padding: 7px 10px; cursor: pointer; font-weight: 700; } .up:hover { background: var(--acc); color: #000; }
+  .drop { border: 1px dashed #3a4050; border-radius: 10px; padding: 12px; text-align: center; color: var(--dim); margin: 8px 0 12px; cursor: pointer; }
+  .drop.over { border-color: var(--acc); color: var(--text); }
+  kbd { background: #1b1e28; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+  .help li { margin: 5px 0; } .help ul { padding-left: 18px; margin: 6px 0 12px; }
+  #start { position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 40%, #131a2ccc, #05060af2); display: grid; place-items: center; z-index: 20; padding: 20px; }
+  #start .card { max-width: 560px; text-align: center; }
+  #start .hero { display: block; width: min(440px, 78vw); height: auto; margin: 0 auto 14px; filter: drop-shadow(0 0 28px #4da3ff55); }
+  #start h1 { font-size: clamp(26px, 5vw, 44px); margin: 0 0 8px; letter-spacing: 0.04em; }
+  #start h1 span { color: var(--acc); }
+  #start p { color: var(--dim); margin: 0 0 22px; }
+  #power { font-size: 17px; font-weight: 800; letter-spacing: 0.1em; padding: 16px 34px; border-radius: 40px; border: 0; background: var(--acc); color: #000; cursor: pointer; box-shadow: 0 0 40px #4da3ff66; }
+  #power:disabled { opacity: 0.6; cursor: wait; }
+  /* UX-001: guide occupies normal transport space, not the equipment. */
+  #firstTrackOptLabel { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 12px auto 0; font-size: 13px; }
+  #firstTrackOpt { accent-color: #9bceff; }
+  #trackMatch { border: 1px solid #45627f; border-radius: 8px; padding: 8px; margin: 8px 0; }
+  #trackMatch summary { color: #a9cfff; cursor: pointer; font-weight: bold; padding: 4px; }
+  #trackMatch .ld button:disabled { opacity: .45; cursor: not-allowed; }
+  .transport:has(#firstTrackGuide:not([hidden])) { display: grid; grid-template-columns: minmax(0,1fr) auto auto auto; width: min(590px, calc(100% - 16px)); }
+  #firstTrackGuide { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; padding: 5px 2px 7px; border-bottom: 1px solid #3b4658; font-size: 12px; }
+  #firstTrackProgress { color: #a9cfff; font-weight: bold; align-self: center; }
+  #firstTrackMessage { grid-column: 1 / -1; margin: 0; line-height: 1.35; overflow-wrap: anywhere; }
+  #firstTrackDismiss { grid-column: 2; grid-row: 1; min-height: 30px; }
+  #firstTrackResume { grid-column: 1 / -1; justify-self: start; }
+  [data-first-track-highlight] { box-shadow: 0 0 0 2px #9bceff, 0 0 10px #4da3ff66 !important; }
+  @media (max-width: 360px) { .transport:has(#firstTrackGuide:not([hidden])) { gap: 5px; } #firstTrackGuide { font-size: 11px; } }
+  #err { position: fixed; left: 10px; bottom: 10px; max-width: 70vw; background: #401010; border: 1px solid #ff4a4a; border-radius: 8px; padding: 8px 12px; z-index: 30; display: none; white-space: pre-wrap; font-size: 13px; cursor: pointer; user-select: text; }
+  @media (max-width: 720px) { .brand { display: none; } .chip { padding: 6px 8px; font-size: 12px; } }
+  #singleTransport { display: contents; }
+  #mixToggle { color: #b6dafe; border-color: #476288; min-height: 38px; }
+  .transport:has(#mixPanel:not([hidden])) {
+    display: block; width: min(570px, calc(100% - 16px)); padding: 9px 12px;
+    max-height: calc(100dvh - var(--panel-top, 90px) - max(24px, env(safe-area-inset-bottom)) - 8px);
+    overflow-y: auto; overscroll-behavior: contain; background: #0e1320fa;
+  }
+  #mixPanel { font-size: 13px; font-variant-numeric: tabular-nums; }
+  #mixPanel header, .mix-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  #mixTitle { margin: 0 auto 0 0; font-size: 15px; }
+  #mixBooth { color: #adbed9; font-weight: normal; font-size: 12px; }
+  #mixPanel .chip { min-height: 36px; }
+  #mixDecks { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 7px 0; }
+  .mix-deck { --tone: #91c9ff; background: #172539; min-width: 0; padding: 8px 11px 3px; border-radius: 8px; }
+  .mix-deck + .mix-deck { --tone: #ceb6ff; background: #242135; }
+  .mix-deck select { min-width: 0; border: 1px solid #ffffff36; background: #0d111b; color: var(--tone); border-radius: 6px; font-weight: bold; padding: 5px; cursor: pointer; min-height: 36px; }
+  .mix-deck b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 6px 0; }
+  .mix-deck .mix-bpm, .mix-deck .mix-value { color: var(--tone); font-weight: bold; }
+  .mix-deck button { width: 100%; background: var(--tone); font-weight: bold; color: #090f1a; }
+  .mix-deck button:disabled { opacity: .6; cursor: default; }
+  .mix-state { font-size: 12px; color: #e2e8f4; }
+  .mix-deck label { display: block; margin-top: 6px; font-size: 12px; }
+  .mix-deck input { display: block; margin: 0; width: 100%; height: 34px; accent-color: var(--tone); cursor: pointer; touch-action: pan-y; }
+  #mixHint { margin: 0; color: #e3eaf8; line-height: 1.4; min-height: 2.8em; }
+  @media (max-width: 530px) {
+    .transport:not(:has(#mixPanel:not([hidden]))) { display: grid; width: calc(100% - 16px); grid-template-columns: minmax(0,1fr) auto auto; gap: 6px; }
+    #mixToggle { grid-column: 1 / -1; min-height: 36px; }
+    #mixPanel { font-size: 12px; }
+    #mixPanel .chip { min-height: 40px; }
+    #mixDecks { gap: 6px; }
+    .mix-deck { padding: 6px 7px 1px; }
+    .mix-deck select { width: 100%; min-height: 40px; font-size: 16px; }
+    .mix-deck .mix-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+    .mix-meta select { grid-column: 1 / -1; }
+    .mix-deck .mix-bpm { font-size: 11px; }
+    .mix-deck .mix-state { font-size: 11px; }
+    #mixHint { min-height: 4.2em; }
+    #mixBooth { display: block; }
+  }
+  @media (max-height: 500px) and (min-width: 531px) {
+    #mixDecks { margin: 4px 0; }
+    .mix-deck { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 6px; padding: 4px 8px; }
+    .mix-deck b { min-width: 0; margin: 0; }
+    .mix-deck .mix-meta, .mix-deck label { grid-column: 1 / -1; margin: 0; }
+    .mix-deck input { height: 26px; }
+    .mix-deck button { width: 88px; }
+  }
+</style>
+</head>
+<body>
+<div id="boothUI" inert>
+<canvas id="gl" tabindex="-1" aria-label="3D-dj-booth"></canvas>
+
+<div class="bar">
+  <div class="brand">MAINSTAGE <span>DJ BOOTH</span></div>
+  <nav class="views" aria-label="Cameraweergaven">
+  <span class="f2f lab" hidden>BOOTH A</span>
+  <button class="chip view on" data-view="booth">Booth</button>
+  <button class="chip view" data-view="d0">Deck 1</button>
+  <button class="chip view" data-view="d1">Deck 2</button>
+  <button class="chip view" data-view="mixer">Mixer</button>
+  <button class="chip view" data-view="d2">Deck 3</button>
+  <button class="chip view" data-view="d3">Deck 4</button>
+  <button class="chip view" data-view="rmx">RMX</button>
+  <button class="chip view" data-view="top">Top</button>
+  <button class="chip view" data-view="crowd">Crowd</button>
+  <button class="chip view" data-view="dj">DJ</button>
+
+  <span class="f2f brk" hidden></span>
+  <span class="f2f lab" hidden>BOOTH B</span>
+  <button class="chip view f2f" data-view="b:booth" hidden>Booth</button>
+  <button class="chip view f2f" data-view="b:d0" hidden>Deck 1</button>
+  <button class="chip view f2f" data-view="b:d1" hidden>Deck 2</button>
+  <button class="chip view f2f" data-view="b:mixer" hidden>Mixer</button>
+  <button class="chip view f2f" data-view="b:d2" hidden>Deck 3</button>
+  <button class="chip view f2f" data-view="b:d3" hidden>Deck 4</button>
+  <button class="chip view f2f" data-view="b:rmx" hidden>RMX</button>
+  <button class="chip view f2f" data-view="b:top" hidden>Top</button>
+  </nav>
+  <div class="grow"></div>
+  <button class="chip" id="bSettings" aria-expanded="false" aria-controls="settings">Instellingen</button>
+  <div class="settings" id="settings">
+  <select class="chip" id="setup" title="DJ set-up">
+    <option value="std">Set-up: standaard</option>
+    <option value="2">Set-up: 2 decks</option>
+    <option value="3">Set-up: 3 decks</option>
+    <option value="4">Set-up: 4 decks</option>
+    <option value="f2f">Set-up: face-2-face (2 booths)</option>
+  </select>
+  <select class="chip" id="outer" title="Buitenste spelers">
+    <option value="cdj">Buitenste spelers: CDJ</option>
+    <option value="tt">Buitenste spelers: draaitafels</option>
+  </select>
+  <select class="chip" id="crowd" title="Publiek">
+    <option value="std">Publiek: standaard</option>
+    <option value="boiler">Publiek: Boiler Room</option>
+  </select>
+  <select class="chip" id="dj" title="DJ achter de set">
+    <option value="none">DJ: geen</option>
+    <option value="m1">DJ: 1 man</option>
+    <option value="m2">DJ: 2 mannen</option>
+    <option value="f1">DJ: 1 vrouw</option>
+    <option value="f2">DJ: 2 vrouwen</option>
+    <option value="mf">DJ: man + vrouw</option>
+  </select>
+  <button class="chip" id="djHint" hidden title="De DJ staat achter je camera en is daarom verborgen. Klik om de DJ van voren te bekijken.">DJ verborgen · bekijk van voren</button>
+  <select class="chip" id="route" title="Audio-uitgang">
+    <option value="master">Uit: master (speakers)</option>
+    <option value="phones">Uit: koptelefoonbus</option>
+    <option value="split">Uit: L = cue · R = master</option>
+    <option value="quad">Uit: 4 kanalen (1/2 master, 3/4 phones)</option>
+  </select>
+  </div>
+  <button class="chip" id="bVR" hidden title="Start de VR-modus (Meta Quest e.d.): je staat achter de booth en bedient alles met de controllers.">VR</button>
+  <button class="chip" id="bLib" aria-controls="lib" aria-expanded="false">Muziek</button>
+  <button class="chip" id="bHelp" aria-controls="help" aria-expanded="false">Help</button>
+</div>
+
+<aside class="side" id="lib" aria-labelledby="libTitle">
+  <div class="side-head"><h2 id="libTitle">Tracks</h2><button class="chip close-panel" type="button" aria-label="Muziek sluiten">Sluiten</button></div>
+  <p>Upload je eigen muziek (mp3, wav, flac, m4a, ogg). Bestanden blijven lokaal in je browser, er wordt niets verstuurd. BPM, beatgrid en waveform worden automatisch bepaald.</p>
+  <div class="upl">
+    <span>Upload direct naar</span>
+  </div>
+  <button class="drop" id="drop" type="button">Kies bestanden voor de bibliotheek</button>
+  <p>Je kunt ook een audiobestand op een deck slepen.</p>
+  <input type="file" id="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.aif,.aiff" multiple hidden>
+  <details id="trackMatch">
+    <summary>Vind een passende volgende track</summary>
+    <p>Vergelijk het originele tempo met het geselecteerde deck. Een klein tempoverschil garandeert geen muzikale match. Er wordt niets automatisch gesynchroniseerd.</p>
+    <p id="trackMatchStatus" role="status" aria-live="polite"></p>
+    <div id="trackMatchResults"></div>
+  </details>
+  <div id="list"></div>
+</aside>
+
+<aside class="side help" id="help" aria-labelledby="helpTitle">
+  <div class="side-head"><h2 id="helpTitle">Bediening</h2><button class="chip close-panel" type="button" aria-label="Help sluiten">Sluiten</button></div>
+  <ul>
+    <li><b>Knoppen</b>: slepen (omhoog/rechts = meer), scrollwiel, dubbelklik = reset. <kbd>Shift</kbd> = fijn.</li>
+    <li><b>Faders en schakelaars</b>: slepen of op de baan klikken.</li>
+    <li><b>Jog</b>: bovenkant slepen = scratch (vinyl-modus), buitenrand = pitch bend. Een zwiep laat hem doorspinnen.</li>
+    <li><b>Hot cue wissen</b>: <kbd>Shift</kbd>+klik, of eerst CALL/DELETE.</li>
+    <li><b>Beat jump-grootte</b>: <kbd>Shift</kbd>+klik op ◀ / ▶.</li>
+    <li><b>Camera</b>: slepen naast de apparatuur = draaien, scrollen = zoomen, rechts slepen = schuiven.</li>
+    <li><b>Toetsen</b>: <kbd>1</kbd>–<kbd>4</kbd> deck, <kbd>M</kbd> mixer, <kbd>R</kbd> RMX, <kbd>B</kbd> booth, <kbd>Spatie</kbd> afspelen of pauzeren op het geselecteerde deck.</li>
+  </ul>
+  <h2>SNELSTART</h2>
+  <button class="chip" type="button" id="firstTrackRestart">Start interactieve eerste-trackhulp</button>
+  <ul>
+    <li>Druk onderin op <b>Afspelen</b> en schuif het <b>kanaalvolume</b> omhoog. Dezelfde fader beweegt mee op de mixer.</li>
+    <li>Kies bij Muziek een tweede track. Open onderin <b>Mijn eerste mix</b>. Links staat je huidige deck, rechts de volgende track. Kies de decks en volg de aanwijzingen. Met <b>Wissel</b> draai je de volgorde om zonder de muziek te veranderen.</li>
+    <li>Controleer het tempo op gehoor of gebruik <b>BEAT SYNC</b> op de CDJ. Je bedient zelf de faders en EQ.</li>
+    <li>Voorbeluisteren: zet <b>CUE</b> aan op een kanaal en kies bovenin een uitgang met koptelefoonbus.</li>
+    <li>RMX: kies een <b>SCENE FX</b> en draai de grote knop open. Trek de <b>RELEASE</b>-hendel naar je toe om alles te resetten.</li>
+  </ul>
+  <h2>GRENZEN VAN DE SIMULATIE</h2>
+  <p>Functioneel nagebouwd op basis van handleidingen, niet op metingen aan echte hardware. Effecten benaderen het karakter, niet de exacte klank. Geen microfoon, geen netwerk-link, geen USB/SD.</p>
+</aside>
+
+<section class="transport" aria-label="Deckbediening">
+  <div id="singleTransport">
+  <section id="firstTrackGuide" aria-label="Eerste-trackhulp" hidden>
+    <strong id="firstTrackProgress">Stap 1 van 3</strong>
+    <button class="chip" type="button" id="firstTrackDismiss">Stop hulp</button>
+    <p id="firstTrackMessage" role="status" aria-live="polite" aria-atomic="true"></p>
+    <button class="chip" type="button" id="firstTrackResume" hidden>Hervat audio</button>
+  </section>
+  <div class="now"><strong id="deckName">Deck 1</strong><small id="trackName">Track wordt geladen…</small></div>
+  <button class="chip" id="transportPlay" disabled>Afspelen</button>
+  <label class="level"><span id="levelLabel">Kanaal 1 · 0%</span><input id="channelLevel" type="range" min="0" max="100" value="0" aria-label="Kanaalvolume"></label>
+  <button class="chip" type="button" id="mixToggle" aria-controls="mixPanel" aria-expanded="false">Mijn eerste mix</button>
+  </div>
+  <section id="mixPanel" aria-labelledby="mixTitle" hidden>
+    <header>
+      <h2 id="mixTitle">Mijn eerste mix <span id="mixBooth"></span></h2>
+      <button class="chip" type="button" id="mixSwap" aria-label="Wissel de volgorde van de decks">Wissel</button>
+      <button class="chip" type="button" id="mixClose">Sluiten</button>
+    </header>
+    <div id="mixDecks"></div>
+    <button class="chip" type="button" id="mixResume" hidden>Hervat audio</button>
+    <p id="mixHint" role="status" aria-atomic="true"></p>
+  </section>
+  <template id="mixDeck">
+    <div class="mix-deck">
+      <div class="mix-line mix-meta">
+        <select></select>
+        <span class="mix-bpm"></span>
+        <span class="mix-state"></span>
+      </div>
+      <b dir="auto"></b>
+      <button type="button" class="chip" disabled>Afspelen</button>
+      <label>
+        <span class="mix-line">Kanaalvolume <span class="mix-value"></span></span>
+        <input type="range" min="0" max="100" step="1" disabled>
+      </label>
+    </div>
+  </template>
+</section>
+<div id="tip"></div>
+<div id="loadStatus" role="status"></div>
+</div>
+<div id="err" role="alert"></div>
+
+<div id="start" role="dialog" aria-modal="true" aria-labelledby="startTitle">
+  <div class="card">
+    <img class="hero" src="./assets/logo.png" alt="MainStage" onerror="this.remove()">
+    <h1 id="startTitle">MAINSTAGE <span>DJ BOOTH</span></h1>
+    <p id="startMessage" role="status">De 3D-booth wordt geladen…</p>
+    <button id="power" disabled>POWER ON</button>
+    <label id="firstTrackOptLabel" hidden><input type="checkbox" id="firstTrackOpt" checked> Begeleid mij bij mijn eerste track</label>
+  </div>
+</div>
+
+<script type="module">
+  const power = document.getElementById('power');
+  const message = document.getElementById('startMessage');
+  import('./src/main.js').then(() => {
+    message.textContent = 'Start de booth, kies een deck en schuif het kanaalvolume omhoog om je eerste track te horen.';
+    power.disabled = false;
+    power.focus({ preventScroll: true });
+  }).catch((error) => {
+    console.error(error);
+    message.textContent = /webgl/i.test(error.message)
+      ? 'De 3D-booth heeft WebGL 2 nodig. Zet grafische versnelling aan in je browser of open de booth op een ander apparaat.'
+      : 'De booth kon niet laden. Controleer je verbinding en probeer het opnieuw.';
+    power.textContent = 'Opnieuw laden';
+    power.disabled = false;
+    power.onclick = () => location.reload();
+    power.focus();
+  });
+</script>
+</body>
+</html>
